@@ -1,0 +1,377 @@
+import SwiftUI
+
+// 服务端「发现」聚合页：推荐歌单 / 新歌速递 / 场景电台 / 榜单速览
+struct DiscoverView: View {
+    @EnvironmentObject private var player: PlayerManager
+
+    @State private var overview: DiscoverOverview?
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+    ]
+
+    var body: some View {
+        ScrollView {
+            if overview == nil && isLoading {
+                HStack { Spacer(); ProgressView(); Spacer() }
+                    .padding(.top, 80)
+            } else if let message = errorMessage, overview == nil {
+                VStack(spacing: 12) {
+                    Text(message)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("重试") {
+                        Task { await load() }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 80)
+                .padding(.horizontal, 32)
+            } else if let ov = overview {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    if !ov.playlists.isEmpty {
+                        section("推荐歌单") {
+                            LazyVGrid(columns: columns, spacing: 16) {
+                                ForEach(ov.playlists.prefix(12)) { playlist in
+                                    NavigationLink(destination: DiscoverPlaylistDetailView(playlist: playlist)) {
+                                        playlistCard(playlist)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    if !ov.songs.isEmpty {
+                        section("新歌速递") {
+                            VStack(spacing: 0) {
+                                ForEach(Array(ov.songs.prefix(8).enumerated()), id: \.element.id) { idx, song in
+                                    SongRow(song: song, showSource: true) { s in
+                                        player.play(song: s, in: Array(ov.songs.prefix(8)), index: idx)
+                                    }
+                                    if idx < min(ov.songs.count, 8) - 1 {
+                                        Divider().padding(.leading, 60)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !ov.scenes.isEmpty {
+                        section("场景电台") {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(ov.scenes.prefix(16)) { scene in
+                                        NavigationLink(destination: DiscoverSceneView(scene: scene)) {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                AsyncImage(url: URL(string: scene.imageURL)) { image in
+                                                    image.resizable().aspectRatio(contentMode: .fill)
+                                                } placeholder: {
+                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                        .fill(Color(.systemGray5))
+                                                }
+                                                .frame(width: 96, height: 96)
+                                                .cornerRadius(10)
+                                                .clipped()
+
+                                                Text(scene.name)
+                                                    .font(.system(size: 12))
+                                                    .foregroundColor(.primary)
+                                                    .lineLimit(1)
+                                                    .frame(width: 96, alignment: .leading)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !ov.toplists.isEmpty {
+                        section("榜单速览") {
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                ForEach(ov.toplists.prefix(6)) { top in
+                                    NavigationLink(destination: RankSongsView(rankId: top.id, rankName: top.name, source: top.source)) {
+                                        toplistCard(top)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Color.clear.frame(height: 120).allowsHitTesting(false)
+        }
+        .navigationTitle("发现")
+        .refreshable {
+            await load()
+        }
+        .onAppear {
+            if overview == nil {
+                Task { await load() }
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+            content()
+        }
+    }
+
+    private func playlistCard(_ playlist: LXOnlinePlaylist) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            AsyncImage(url: URL(string: playlist.imageURL)) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(.systemGray5))
+                    .overlay(
+                        Image(systemName: "music.note.list")
+                            .foregroundColor(Color(.systemGray))
+                    )
+            }
+            .frame(height: 150)
+            .frame(maxWidth: .infinity)
+            .cornerRadius(10)
+            .clipped()
+
+            Text(playlist.name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.primary)
+                .lineLimit(2)
+            Text(MusicSources.name(playlist.source))
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private func toplistCard(_ top: DiscoverToplist) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                AsyncImage(url: URL(string: top.imageURL)) { image in
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(.systemGray5))
+                }
+                .frame(width: 44, height: 44)
+                .cornerRadius(6)
+                .clipped()
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(top.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    Text(top.updateFrequency.isEmpty ? MusicSources.name(top.source) : top.updateFrequency)
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            ForEach(Array(top.previewTracks.enumerated()), id: \.offset) { i, track in
+                Text("\(i + 1). \(track.name) - \(track.singer)")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
+        .padding(10)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+    }
+
+    private func load() async {
+        if overview == nil { isLoading = true }
+        errorMessage = nil
+        do {
+            overview = try await LXAPIClient.shared.getDiscoverOverview()
+        } catch {
+            if overview == nil {
+                errorMessage = "发现页加载失败：\(error.localizedDescription)"
+            }
+        }
+        isLoading = false
+    }
+}
+
+// 发现页推荐歌单详情
+struct DiscoverPlaylistDetailView: View {
+    let playlist: LXOnlinePlaylist
+
+    @EnvironmentObject private var player: PlayerManager
+    @State private var songs: [LXSong] = []
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        AsyncImage(url: URL(string: playlist.imageURL)) { image in
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } placeholder: {
+                            Image(systemName: "music.note.list").foregroundColor(.secondary)
+                        }
+                        .frame(width: 88, height: 88)
+                        .cornerRadius(10)
+                        .clipped()
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(playlist.name)
+                                .font(.system(size: 16, weight: .bold))
+                                .lineLimit(3)
+                            if !playlist.author.isEmpty {
+                                Text(playlist.author)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                            if !playlist.playCount.isEmpty {
+                                Text("播放 \(playlist.playCount)")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    if !playlist.desc.isEmpty {
+                        Text(playlist.desc)
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                            .lineLimit(3)
+                    }
+                    Button {
+                        playAll()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill")
+                            Text("播放全部")
+                        }
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(songs.isEmpty)
+                }
+                .padding(.vertical, 4)
+            }
+
+            if let message = errorMessage {
+                Section {
+                    Text(message)
+                        .font(.system(size: 12))
+                        .foregroundColor(.red)
+                }
+            }
+
+            Section {
+                if isLoading {
+                    HStack { Spacer(); ProgressView(); Spacer() }.padding(20)
+                } else if songs.isEmpty {
+                    Text("暂无歌曲")
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(20)
+                } else {
+                    ForEach(Array(songs.enumerated()), id: \.element.id) { idx, song in
+                        SongRow(song: song, showSource: true) { s in
+                            player.play(song: s, in: songs, index: idx)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .safeAreaInset(edge: .bottom) {
+            Color.clear.frame(height: 120).allowsHitTesting(false)
+        }
+        .navigationTitle(playlist.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            load()
+        }
+    }
+
+    private func playAll() {
+        guard !songs.isEmpty else { return }
+        player.play(song: songs[0], in: songs, index: 0)
+    }
+
+    private func load() {
+        guard songs.isEmpty else { return }
+        isLoading = true
+        Task {
+            do {
+                let source = playlist.source
+                songs = try await LXAPIClient.shared.getDiscoverPlaylistSongs(source: source, playlistID: playlist.id)
+                player.silentSetPlaylist(songs)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isLoading = false
+        }
+    }
+}
+
+// 场景电台歌曲列表
+struct DiscoverSceneView: View {
+    let scene: DiscoverScene
+
+    @EnvironmentObject private var player: PlayerManager
+    @State private var songs: [LXSong] = []
+    @State private var isLoading = true
+
+    var body: some View {
+        List {
+            if isLoading {
+                HStack { Spacer(); ProgressView(); Spacer() }.padding(30)
+            } else if songs.isEmpty {
+                Text("该场景暂无歌曲")
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(30)
+            } else {
+                ForEach(Array(songs.enumerated()), id: \.element.id) { idx, song in
+                    SongRow(song: song, showSource: true) { s in
+                        player.play(song: s, in: songs, index: idx)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .safeAreaInset(edge: .bottom) {
+            Color.clear.frame(height: 120).allowsHitTesting(false)
+        }
+        .navigationTitle(scene.name)
+        .onAppear {
+            load()
+        }
+    }
+
+    private func load() {
+        guard songs.isEmpty else { return }
+        isLoading = true
+        Task {
+            do {
+                songs = try await LXAPIClient.shared.getDiscoverScene(sceneId: scene.id)
+                player.silentSetPlaylist(songs)
+            } catch {
+                songs = []
+            }
+            isLoading = false
+        }
+    }
+}
