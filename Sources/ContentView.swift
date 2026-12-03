@@ -16,12 +16,20 @@ struct ContentView: View {
                 .tag(0)
 
                 NavigationView {
+                    DiscoverView()
+                }
+                .tabItem {
+                    Label("发现", systemImage: "sparkles")
+                }
+                .tag(1)
+
+                NavigationView {
                     SearchView()
                 }
                 .tabItem {
                     Label("搜索", systemImage: "magnifyingglass")
                 }
-                .tag(1)
+                .tag(2)
 
                 NavigationView {
                     LibraryView()
@@ -29,7 +37,7 @@ struct ContentView: View {
                 .tabItem {
                     Label("我的", systemImage: "music.note.list")
                 }
-                .tag(2)
+                .tag(3)
             }
 
             if !isKeyboardVisible {
