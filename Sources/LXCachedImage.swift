@@ -123,14 +123,20 @@ final class LXImageLoader: @unchecked Sendable {
 
     /// ImageIO 降采样解码：直接生成指定最大边长的小图，避免解 1024/2048 大图。
     private static func downsample(_ data: Data, maxPixel: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            // WebP 等格式在部分系统上无法通过 ImageIO 建源，退回 UIKit 整图解码
+            return UIImage(data: data)
+        }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
             kCGImageSourceShouldCacheImmediately: true,
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: cgImage)
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return UIImage(cgImage: cgImage)
+        }
+        // WebP 走缩略图通道会返回 nil（汽水封面全是 webp），退回整图解码
+        return UIImage(data: data)
     }
 }
