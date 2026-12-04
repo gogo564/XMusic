@@ -372,24 +372,26 @@ private struct DiscoverCover: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color(.systemGray5))
-                    Image(systemName: "music.note.list")
-                        .font(.system(size: 28))
-                        .foregroundColor(Color(.systemGray))
+        GeometryReader { geo in
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        Color(.systemGray5)
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 28))
+                            .foregroundColor(Color(.systemGray))
+                    }
                 }
             }
+            // 显式锁死宽高，避免 scaledToFill 的图片撑宽布局、把两列挤得不对齐
+            .frame(width: geo.size.width, height: height)
+            .clipped()
         }
-        .frame(maxWidth: .infinity)
         .frame(height: height)
-        .clipped()
         .task(id: urlString) {
             image = await LXImageLoader.shared.load(urlString, maxPixel: Int(height * 3))
         }
