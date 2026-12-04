@@ -54,7 +54,7 @@ final class LXAPIClient {
 
     private init() {}
 
-    private func headers(_ cfg: ServerConfig, authed: Bool = true) -> [String: String] {
+    func headers(_ cfg: ServerConfig, authed: Bool = true) -> [String: String] {
         var h: [String: String] = [
             "Content-Type": "application/json",
             "Accept": "application/json",
@@ -276,7 +276,7 @@ final class LXAPIClient {
     // MARK: - Data / playlists
 
     /// 401 时自动重新登录并重试一次（session token 7 天过期）。
-    private func withAuthRetry<T>(_ op: () async throws -> T) async throws -> T {
+    func withAuthRetry<T>(_ op: () async throws -> T) async throws -> T {
         do {
             return try await op()
         } catch let LXAPIError.http(code, _) where code == 401 {
@@ -626,7 +626,7 @@ final class LXAPIClient {
         return result.url
     }
 
-    private func ensureOK(_ response: URLResponse) throws {
+    func ensureOK(_ response: URLResponse) throws {
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw LXAPIError.http(http.statusCode, HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
         }
