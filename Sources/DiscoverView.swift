@@ -34,6 +34,7 @@ struct DiscoverView: View {
                 .padding(.horizontal, 32)
             } else if let ov = overview {
                 LazyVStack(alignment: .leading, spacing: 24) {
+                    sodaEntry
                     if !ov.playlists.isEmpty {
                         section("推荐歌单") {
                             LazyVGrid(columns: columns, spacing: 16) {
@@ -135,6 +136,49 @@ struct DiscoverView: View {
                 .font(.system(size: 17, weight: .bold))
             content()
         }
+    }
+
+    // 汽水专栏入口：私人漫游 / 我喜欢 / 最近播放 / 我的歌单
+    private var sodaEntry: some View {
+        NavigationLink(destination: SodaColumnView()) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                    Image(systemName: "drop.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                .frame(width: 44, height: 44)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("汽水专栏")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("私人漫游 · 我喜欢 · 最近播放 · 我的歌单")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.8))
+            }
+            .padding(14)
+            .background(
+                LinearGradient(
+                    colors: [Color(red: 0.20, green: 0.52, blue: 0.95),
+                             Color(red: 0.38, green: 0.80, blue: 0.92)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .cornerRadius(14)
+        }
+        .buttonStyle(.plain)
     }
 
     private func playlistCard(_ playlist: LXOnlinePlaylist) -> some View {
@@ -381,7 +425,7 @@ struct DiscoverSceneView: View {
 
 // 发现页矩形封面：走项目内带内存/磁盘缓存的加载器
 // （AsyncImage 无缓存、无失败重试，横滑时容易一直停在占位灰块）
-private struct DiscoverCover: View {
+struct DiscoverCover: View {
     let urlString: String
     let height: CGFloat
     @State private var image: UIImage?
