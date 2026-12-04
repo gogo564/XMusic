@@ -67,11 +67,23 @@ struct DiscoverView: View {
                                     ForEach(playableScenes(ov.scenes).prefix(16)) { scene in
                                         NavigationLink(destination: DiscoverSceneView(scene: scene)) {
                                             VStack(alignment: .leading, spacing: 6) {
-                                                LXCachedImage(urlString: scene.imageURL,
-                                                              placeholder: "music.note",
-                                                              size: 96,
-                                                              cornerRadius: 10,
-                                                              maxPixel: 288)
+                                                // 汽水场景封面是「透明底白色线稿」，白卡片上会看不见，
+                                                // 所以垫一层深色渐变
+                                                ZStack {
+                                                    LinearGradient(
+                                                        colors: [Color(white: 0.18), Color(white: 0.42)],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    )
+                                                    LXCachedImage(urlString: scene.imageURL,
+                                                                  placeholder: "music.note",
+                                                                  size: 96,
+                                                                  cornerRadius: 0,
+                                                                  maxPixel: 288)
+                                                }
+                                                .frame(width: 96, height: 96)
+                                                .cornerRadius(10)
+                                                .clipped()
 
                                                 Text(scene.name)
                                                     .font(.system(size: 12))
@@ -136,9 +148,12 @@ struct DiscoverView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(.primary)
                 .lineLimit(2)
+                // 固定两行高度：标题行数不同会让两列卡片高度不一致，视觉上就是“对不齐”
+                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .topLeading)
             Text(MusicSources.name(playlist.source))
                 .font(.system(size: 11))
                 .foregroundColor(.secondary)
+                .frame(height: 14, alignment: .leading)
         }
     }
 
