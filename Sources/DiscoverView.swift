@@ -60,22 +60,18 @@ struct DiscoverView: View {
                             }
                         }
                     }
-                    if !ov.scenes.isEmpty {
+                    if !playableScenes(ov.scenes).isEmpty {
                         section("场景电台") {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
-                                    ForEach(ov.scenes.prefix(16)) { scene in
+                                    ForEach(playableScenes(ov.scenes).prefix(16)) { scene in
                                         NavigationLink(destination: DiscoverSceneView(scene: scene)) {
                                             VStack(alignment: .leading, spacing: 6) {
-                                                AsyncImage(url: URL(string: scene.imageURL)) { image in
-                                                    image.resizable().aspectRatio(contentMode: .fill)
-                                                } placeholder: {
-                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                        .fill(Color(.systemGray5))
-                                                }
-                                                .frame(width: 96, height: 96)
-                                                .cornerRadius(10)
-                                                .clipped()
+                                                LXCachedImage(urlString: scene.imageURL,
+                                                              placeholder: "music.note",
+                                                              size: 96,
+                                                              cornerRadius: 10,
+                                                              maxPixel: 288)
 
                                                 Text(scene.name)
                                                     .font(.system(size: 12))
@@ -131,20 +127,10 @@ struct DiscoverView: View {
 
     private func playlistCard(_ playlist: LXOnlinePlaylist) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            AsyncImage(url: URL(string: playlist.imageURL)) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(.systemGray5))
-                    .overlay(
-                        Image(systemName: "music.note.list")
-                            .foregroundColor(Color(.systemGray))
-                    )
-            }
-            .frame(height: 150)
-            .frame(maxWidth: .infinity)
-            .cornerRadius(10)
-            .clipped()
+            DiscoverCover(urlString: playlist.imageURL, height: 150)
+                .frame(maxWidth: .infinity)
+                .cornerRadius(10)
+                .clipped()
 
             Text(playlist.name)
                 .font(.system(size: 13, weight: .medium))
@@ -159,15 +145,11 @@ struct DiscoverView: View {
     private func toplistCard(_ top: DiscoverToplist) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                AsyncImage(url: URL(string: top.imageURL)) { image in
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(.systemGray5))
-                }
-                .frame(width: 44, height: 44)
-                .cornerRadius(6)
-                .clipped()
+                LXCachedImage(urlString: top.imageURL,
+                              placeholder: "chart.bar",
+                              size: 44,
+                              cornerRadius: 6,
+                              maxPixel: 132)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(top.name)
@@ -192,6 +174,12 @@ struct DiscoverView: View {
         .padding(10)
         .background(Color(.secondarySystemBackground))
         .cornerRadius(12)
+    }
+
+    /// 服务端对 QQ 场景（source=tx）没有取曲实现，实测全部返回空列表；
+    /// 先过滤掉，避免用户点进去看到空页
+    private func playableScenes(_ scenes: [DiscoverScene]) -> [DiscoverScene] {
+        scenes.filter { $0.source != "tx" }
     }
 
     private func load() async {
@@ -372,6 +360,38 @@ struct DiscoverSceneView: View {
                 songs = []
             }
             isLoading = false
+        }
+    }
+}
+
+// 发现页矩形封面：走项目内带内存/磁盘缓存的加载器
+// （AsyncImage 无缓存、无失败重试，横滑时容易一直停在占位灰块）
+private struct DiscoverCover: View {
+    let urlString: String
+    let height: CGFloat
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(.systemGray5))
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 28))
+                        .foregroundColor(Color(.systemGray))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .clipped()
+        .task(id: urlString) {
+            image = await LXImageLoader.shared.load(urlString, maxPixel: Int(height * 3))
         }
     }
 }
