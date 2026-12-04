@@ -150,7 +150,9 @@ struct SodaColumnView: View {
                     SongRow(song: song, showSource: true) { s in
                         player.play(song: s, in: songs, index: idx)
                     }
-                    Divider().padding(.leading, 60)
+                    // SongRow 依赖 List 的默认行内边距，放进 ScrollView 后会顶满屏幕，这里补上
+                    .padding(.horizontal, 16)
+                    Divider().padding(.leading, 76)
                 }
 
                 if songs.isEmpty && !isLoading {
