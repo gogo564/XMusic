@@ -118,12 +118,15 @@ extension LXAPIClient {
             let (data, response) = try await URLSession.shared.data(for: request)
 
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // 401 交给 withAuthRetry 重新登录后重试
+            if status == 401 { try ensureOK(response) }
             // 403：服务端没有可用的汽水账号
             if status == 403 { throw SodaColumnError.notLoggedIn }
-            // 401 交给 withAuthRetry 重新登录后重试
-            try ensureOK(response)
 
-            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            // 注意：未登录汽水时服务端返回的是 HTTP 500 + {success:false,message:"请先扫码登录汽水账号"}，
+            // 必须先读 body 判断，直接 ensureOK 只会得到一个无意义的 HTTP 错误。
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                try ensureOK(response)
                 throw LXAPIError.decoding("汽水数据")
             }
             if let ok = obj["success"] as? Bool, ok == false {
@@ -133,6 +136,8 @@ extension LXAPIClient {
                 }
                 throw SodaColumnError.server(msg)
             }
+            // 其他非 200 的 JSON 响应（例如网关错误）仍按 HTTP 错误处理
+            try ensureOK(response)
             return obj
         }
     }
