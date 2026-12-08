@@ -81,16 +81,20 @@ struct RootView: View {
             && !cfg.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !cfg.password.isEmpty
 
+        var loginFailed = false
         if hasConfig {
             do {
                 _ = try await LXAPIClient.shared.login()
                 Log.write("🔑 [启动] 自动登录成功")
             } catch {
+                loginFailed = true
                 Log.write("⚠️ [启动] 自动登录失败：\(error.localizedDescription)")
             }
         }
 
-        needsConfig = AppConfigStore.shared.token == nil
+        // 登录失败（地址失效/服务不可达/密码错误）时也要进设置页：
+        // 旧 token 还在的话之前会直接进首页，结果什么都加载不出来，用户也没法改服务器地址。
+        needsConfig = AppConfigStore.shared.token == nil || loginFailed
         isBootstrapping = false
 
         if !needsConfig {
