@@ -266,6 +266,7 @@ struct HomeView: View {
                                 } placeholder: {
                                     Image(systemName: "music.note.list").foregroundColor(ThemeManager.shared.secondaryText)
                                 }
+                                .frame(maxWidth: .infinity)
                                 .frame(height: 120)
                                 .cornerRadius(12)
                                 .clipped()
@@ -285,12 +286,14 @@ struct HomeView: View {
                                     .font(.subheadline.bold())
                                     .lineLimit(1)
                                     .foregroundColor(ThemeManager.shared.primaryText)
-                                if !pl.playCount.isEmpty {
-                                    Text("播放 \(pl.playCount)")
-                                        .font(.caption)
-                                        .foregroundColor(ThemeManager.shared.secondaryText)
-                                }
+                                // 固定占位行：网易部分歌单没有播放量，缺这行会让两列卡片高度不一致、左右错位
+                                Text(pl.playCount.isEmpty ? " " : "播放 \(pl.playCount)")
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .foregroundColor(ThemeManager.shared.secondaryText)
+                                    .frame(height: 16, alignment: .leading)
                             }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                         }
                         .buttonStyle(PlainButtonStyle())
                     }
