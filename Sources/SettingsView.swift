@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import SafariServices
 
 struct SettingsView: View {
@@ -22,6 +22,7 @@ struct SettingsView: View {
     @State private var quality = "128k"
     @State private var autoSwitch = true
     @State private var sodaBaseURL = ""
+    @State private var sodaSaveMessage: String?
     @State private var isTesting = false
     @State private var statusMessage: String?
     @State private var isError = false
@@ -193,6 +194,20 @@ struct SettingsView: View {
                 Text("推荐/电台/播放均通过该服务（qishui-api，独立端口 3310，与主服务器分离）。")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
+                Button {
+                    saveSoda()
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text("保存").fontWeight(.semibold)
+                        Spacer()
+                    }
+                }
+                if let msg = sodaSaveMessage {
+                    Text(msg)
+                        .font(.system(size: 12))
+                        .foregroundColor(.green)
+                }
                 if SodaAPIClient.shared.isConfigured {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -453,6 +468,16 @@ struct SettingsView: View {
         statusMessage = "已保存"
         isError = false
         needsConfig = false
+    }
+
+    /// 只保存汽水服务地址：子页没有根页面的保存按钮，单独落盘
+    private func saveSoda() {
+        let trimmed = sodaBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cfg = AppConfigStore.shared.config
+        cfg.sodaBaseURL = trimmed
+        AppConfigStore.shared.config = cfg
+        sodaBaseURL = trimmed
+        sodaSaveMessage = "已保存"
     }
 
     private func testConnection() async {
