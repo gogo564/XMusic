@@ -1,8 +1,11 @@
 import SwiftUI
 
-/// 发现页 banner 落地页：按 targetType 拉取专辑 / 歌单曲目
+/// 发现页 banner 落地页：按 targetType 拉取专辑 / 歌单曲目。
+/// 也用于 QQ 专辑的「按专辑名匹配」结果页（prefilledSongs 直接给定曲目，不再请求）。
 struct BannerTargetView: View {
     let banner: DiscoverBanner
+    var prefilledSongs: [LXSong] = []
+    var note: String? = nil
 
     @EnvironmentObject private var player: PlayerManager
     @State private var songs: [LXSong] = []
@@ -58,6 +61,14 @@ struct BannerTargetView: View {
                 .disabled(songs.isEmpty)
             }
 
+            if let note {
+                Section {
+                    Text(note)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+            }
+
             if let message = errorMessage {
                 Section {
                     Text(message)
@@ -69,6 +80,11 @@ struct BannerTargetView: View {
             Section {
                 if isLoading {
                     HStack { Spacer(); ProgressView(); Spacer() }.padding(20)
+                } else if songs.isEmpty {
+                    Text("暂无可播放曲目")
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(20)
                 } else {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { idx, song in
                         SongRow(song: song, showSource: true) { s in
@@ -78,12 +94,19 @@ struct BannerTargetView: View {
                 }
             }
         }
+        .listStyle(.insetGrouped)
         .navigationTitle(banner.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
     private func load() async {
+        if !prefilledSongs.isEmpty {
+            songs = prefilledSongs
+            isLoading = false
+            return
+        }
+        guard songs.isEmpty else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -97,6 +120,12 @@ struct BannerTargetView: View {
             songs = (try? await LXAPIClient.shared.getDiscoverPlaylistSongs(source: banner.source,
                                                                            playlistID: banner.targetId)) ?? []
             if songs.isEmpty { errorMessage = "该歌单暂无曲目" }
+        case "song":
+            if let song = banner.song {
+                songs = [song]
+            } else {
+                errorMessage = "该推荐位缺少歌曲信息"
+            }
         default:
             errorMessage = "该推荐位暂不支持打开（类型：\(banner.targetType)）"
         }
