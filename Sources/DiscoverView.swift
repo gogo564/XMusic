@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 服务端「发现」聚合页：banner 轮播 / 汽水专栏 / 推荐歌单 / 新歌速递 / 场景电台 / 榜单速览 / MV 精选
+// 服务端「发现」聚合页：汽水专栏 / banner 轮播 / 场景电台 / 排行榜 / 新歌速递 / 精选歌单
 struct DiscoverView: View {
     @EnvironmentObject private var player: PlayerManager
 
@@ -9,15 +9,14 @@ struct DiscoverView: View {
     @State private var toplists: [DiscoverToplist] = []
     @State private var scenes: [DiscoverScene] = []
     @State private var banners: [DiscoverBanner] = []
-    @State private var mvs: [DiscoverMV] = []
 
     @State private var hasLoaded = false
     @State private var isLoading = true
     @State private var errorMessage: String?
 
     @State private var bannerIndex = 0
+    @State private var bannerOffset = 0
     @State private var bannerPausedUntil = Date.distantPast
-    @State private var isRefreshingBanners = false
 
     @State private var playlistOffset = 0
 
@@ -33,6 +32,7 @@ struct DiscoverView: View {
 
     private let bannerTimer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
     private let playlistPageSize = 8
+    private let bannerPageSize = 10
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -62,7 +62,7 @@ struct DiscoverView: View {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     sodaEntry
                     if !banners.isEmpty {
-                        bannerCarousel(banners)
+                        bannerCarousel
                     }
                     if !playableScenes(scenes).isEmpty {
                         section("场景电台") {
@@ -123,20 +123,6 @@ struct DiscoverView: View {
                                     }
                                     if idx < min(songs.count, 8) - 1 {
                                         Divider().padding(.leading, 60)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !mvs.isEmpty {
-                        section("MV 精选") {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 12) {
-                                    ForEach(mvs.prefix(12)) { mv in
-                                        NavigationLink(destination: MVPlayerView(mv: mv)) {
-                                            mvCard(mv)
-                                        }
-                                        .buttonStyle(.plain)
                                     }
                                 }
                             }
@@ -275,7 +261,7 @@ struct DiscoverView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(.primary)
                 .lineLimit(2)
-                // 固定两行高度：标题行数不同会让两列卡片高度不一致，视觉上就是“对不齐”
+                // 固定两行高度：标题行数不同会让两列卡片高度不一致，视觉上就是"对不齐"
                 .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .topLeading)
             Text(MusicSources.name(playlist.source))
                 .font(.system(size: 11))
@@ -324,9 +310,19 @@ struct DiscoverView: View {
         scenes.filter { $0.source != "tx" }
     }
 
-    // 顶部编辑推荐轮播（多平台新碟/焦点）
-    private func bannerCarousel(_ banners: [DiscoverBanner]) -> some View {
-        let items = Array(banners.prefix(10))
+    // MARK: - banner 轮播
+
+    /// 本地换一批：老接口的 banner 顺序固定，这里循环错位展示，避免依赖服务端随机
+    private var visibleBanners: [DiscoverBanner] {
+        guard banners.count > bannerPageSize else { return banners }
+        let count = banners.count
+        let start = ((bannerOffset % count) + count) % count
+        let rotated = Array(banners[start...]) + Array(banners[..<start])
+        return Array(rotated.prefix(bannerPageSize))
+    }
+
+    private var bannerCarousel: some View {
+        let items = visibleBanners
         return ZStack(alignment: .topTrailing) {
             TabView(selection: $bannerIndex) {
                 ForEach(Array(items.enumerated()), id: \.offset) { idx, banner in
@@ -349,17 +345,11 @@ struct DiscoverView: View {
             }
 
             Button {
-                Task { await refreshBanners() }
+                rotateBanners()
             } label: {
                 HStack(spacing: 4) {
-                    if isRefreshingBanners {
-                        ProgressView()
-                            .scaleEffect(0.6)
-                            .frame(width: 12, height: 12)
-                    } else {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 10, weight: .semibold))
                     Text("换一批")
                         .font(.system(size: 10, weight: .medium))
                 }
@@ -370,10 +360,17 @@ struct DiscoverView: View {
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(isRefreshingBanners)
             .padding(.top, 8)
             .padding(.trailing, 10)
         }
+    }
+
+    private func rotateBanners() {
+        guard !banners.isEmpty else { return }
+        bannerOffset = (bannerOffset + 5) % banners.count
+        bannerIndex = 0
+        // 换一批后先暂停自动翻页 8 秒，避免刚换就被翻走
+        bannerPausedUntil = Date().addingTimeInterval(8)
     }
 
     private func bannerCard(_ banner: DiscoverBanner) -> some View {
@@ -410,47 +407,6 @@ struct DiscoverView: View {
         .frame(maxWidth: .infinity)
         .cornerRadius(14)
         .clipped()
-    }
-
-    private func mvCard(_ mv: DiscoverMV) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .bottomTrailing) {
-                DiscoverCover(urlString: mv.imageURL, height: 96)
-                    .frame(width: 168, height: 96)
-                    .cornerRadius(10)
-                    .clipped()
-
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 26))
-                    .foregroundColor(.white.opacity(0.92))
-                    .padding(6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-
-                if !mv.durationText.isEmpty {
-                    Text(mv.durationText)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.black.opacity(0.55))
-                        .cornerRadius(3)
-                        .padding(6)
-                }
-            }
-            .frame(width: 168, height: 96)
-
-            Text(mv.name)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-                .frame(width: 168, alignment: .leading)
-
-            Text(mv.playCountText.isEmpty ? mv.artist : "\(mv.artist) · \(mv.playCountText) 次播放")
-                .font(.system(size: 11))
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-                .frame(width: 168, alignment: .leading)
-        }
     }
 
     // MARK: - banner 点击
@@ -515,11 +471,7 @@ struct DiscoverView: View {
     private func handleBannerTap(_ banner: DiscoverBanner) {
         switch banner.targetType {
         case "song":
-            if let song = banner.song {
-                player.play(song: song)
-            } else {
-                showToast("该推荐位缺少歌曲信息，暂无法播放", match: nil, banner: banner)
-            }
+            Task { await playSongBanner(banner) }
         case "url":
             guard let url = URL(string: banner.linkURL) else {
                 showToast("该推荐位链接无效", match: nil, banner: banner)
@@ -535,6 +487,26 @@ struct DiscoverView: View {
             }
         default:
             pushBannerTarget(banner)
+        }
+    }
+
+    /// song 型 banner：优先用自带歌曲对象，没有就按歌名 + 歌手搜一首最匹配的
+    private func playSongBanner(_ banner: DiscoverBanner) async {
+        if let song = banner.song {
+            player.play(song: song)
+            return
+        }
+        guard !banner.title.isEmpty else {
+            showToast("该推荐位缺少歌曲信息，暂无法播放", match: nil, banner: banner)
+            return
+        }
+        let song = try? await LXAPIClient.shared.searchSong(name: banner.title,
+                                                            singer: banner.subtitle,
+                                                            source: banner.source.isEmpty ? "wy" : banner.source)
+        if let song {
+            player.play(song: song)
+        } else {
+            showToast("没能找到《\(banner.title)》，可在搜索里手动找一下", match: nil, banner: banner)
         }
     }
 
@@ -605,20 +577,13 @@ struct DiscoverView: View {
         if !hasLoaded { isLoading = true }
         errorMessage = nil
         do {
-            let data = try await LXAPIClient.shared.getDiscoverStream(
-                sections: ["banners", "playlists", "mvs", "toplists", "songs", "scenes"]
-            )
-            applyStream(data)
-            // 老服务端没有 stream 接口时会整段返回空，退化到聚合接口
-            if banners.isEmpty && playlists.isEmpty && toplists.isEmpty && songs.isEmpty && mvs.isEmpty {
-                let ov = try await LXAPIClient.shared.getDiscoverOverview()
-                banners = ov.banners
-                playlists = ov.playlists
-                toplists = ov.toplists
-                scenes = ov.scenes
-                songs = ov.songs
-                mvs = ov.mvs
-            }
+            let ov = try await LXAPIClient.shared.getDiscoverOverview()
+            songs = ov.songs
+            playlists = ov.playlists
+            toplists = ov.toplists
+            scenes = ov.scenes
+            banners = ov.banners
+            if bannerIndex >= max(min(banners.count, bannerPageSize), 1) { bannerIndex = 0 }
             hasLoaded = true
         } catch {
             if !hasLoaded {
@@ -626,38 +591,6 @@ struct DiscoverView: View {
             }
         }
         isLoading = false
-    }
-
-    private func applyStream(_ data: [String: [[String: Any]]]) {
-        if let arr = data["banners"] {
-            banners = arr.map(DiscoverBanner.init)
-            // 数据变少时 selection 越界会让 TabView 停在空白页
-            if bannerIndex >= max(min(banners.count, 10), 1) { bannerIndex = 0 }
-        }
-        if let arr = data["playlists"] { playlists = arr.map(LXOnlinePlaylist.init) }
-        if let arr = data["toplists"] { toplists = arr.map(DiscoverToplist.init) }
-        if let arr = data["scenes"] { scenes = arr.map(DiscoverScene.init) }
-        if let arr = data["songs"] { songs = arr.map(LXSong.init) }
-        if let arr = data["mvs"] { mvs = arr.map(DiscoverMV.init) }
-    }
-
-    private func refreshBanners() async {
-        guard !isRefreshingBanners else { return }
-        isRefreshingBanners = true
-        defer { isRefreshingBanners = false }
-        do {
-            let data = try await LXAPIClient.shared.getDiscoverStream(sections: ["banners"], refresh: true)
-            guard let arr = data["banners"], !arr.isEmpty else {
-                showToast("没有拿到新的推荐位，请稍后再试", match: nil, banner: nil)
-                return
-            }
-            banners = arr.map(DiscoverBanner.init)
-            bannerIndex = 0
-            // 换一批后先暂停自动翻页 8 秒，避免刚换就被翻走
-            bannerPausedUntil = Date().addingTimeInterval(8)
-        } catch {
-            showToast("换一批失败：\(error.localizedDescription)", match: nil, banner: nil)
-        }
     }
 }
 
