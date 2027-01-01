@@ -110,15 +110,13 @@ struct BannerTargetView: View {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+
         switch banner.targetType {
         case "album":
-            songs = (try? await LXAPIClient.shared.getAlbumSongs(source: banner.source,
-                                                                 albumID: banner.targetId,
-                                                                 cover: banner.imageURL)) ?? []
+            songs = await fetchAlbum()
             if songs.isEmpty { errorMessage = "该专辑暂无曲目（可能为付费专辑或区域限制）" }
         case "playlist", "songlist":
-            songs = (try? await LXAPIClient.shared.getDiscoverPlaylistSongs(source: banner.source,
-                                                                           playlistID: banner.targetId)) ?? []
+            songs = await fetchPlaylist()
             if songs.isEmpty { errorMessage = "该歌单暂无曲目" }
         case "song":
             if let song = banner.song {
@@ -127,8 +125,24 @@ struct BannerTargetView: View {
                 errorMessage = "该推荐位缺少歌曲信息"
             }
         default:
-            errorMessage = "该推荐位暂不支持打开（类型：\(banner.targetType)）"
+            // 目标类型缺失/未知时按 id 依次尝试歌单、专辑，避免推荐位直接打不开
+            songs = await fetchPlaylist()
+            if songs.isEmpty { songs = await fetchAlbum() }
+            if songs.isEmpty { errorMessage = "该推荐位暂无可播放曲目（类型：\(banner.targetType)）" }
         }
+    }
+
+    private func fetchAlbum() async -> [LXSong] {
+        guard !banner.targetId.isEmpty else { return [] }
+        return (try? await LXAPIClient.shared.getAlbumSongs(source: banner.source,
+                                                            albumID: banner.targetId,
+                                                            cover: banner.imageURL)) ?? []
+    }
+
+    private func fetchPlaylist() async -> [LXSong] {
+        guard !banner.targetId.isEmpty else { return [] }
+        return (try? await LXAPIClient.shared.getDiscoverPlaylistSongs(source: banner.source,
+                                                                      playlistID: banner.targetId)) ?? []
     }
 
     private func playAll() {
