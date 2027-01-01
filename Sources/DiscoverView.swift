@@ -7,6 +7,9 @@ struct DiscoverView: View {
     @State private var overview: DiscoverOverview?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var bannerIndex = 0
+
+    private let bannerTimer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -35,31 +38,8 @@ struct DiscoverView: View {
             } else if let ov = overview {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     sodaEntry
-                    if !ov.playlists.isEmpty {
-                        section("推荐歌单") {
-                            LazyVGrid(columns: columns, spacing: 16) {
-                                ForEach(ov.playlists.prefix(12)) { playlist in
-                                    NavigationLink(destination: DiscoverPlaylistDetailView(playlist: playlist)) {
-                                        playlistCard(playlist)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                    if !ov.songs.isEmpty {
-                        section("新歌速递") {
-                            VStack(spacing: 0) {
-                                ForEach(Array(ov.songs.prefix(8).enumerated()), id: \.element.id) { idx, song in
-                                    SongRow(song: song, showSource: true) { s in
-                                        player.play(song: s, in: Array(ov.songs.prefix(8)), index: idx)
-                                    }
-                                    if idx < min(ov.songs.count, 8) - 1 {
-                                        Divider().padding(.leading, 60)
-                                    }
-                                }
-                            }
-                        }
+                    if !ov.banners.isEmpty {
+                        bannerCarousel(ov.banners)
                     }
                     if !playableScenes(ov.scenes).isEmpty {
                         section("场景电台") {
@@ -100,11 +80,51 @@ struct DiscoverView: View {
                         }
                     }
                     if !ov.toplists.isEmpty {
-                        section("榜单速览") {
+                        section("排行榜") {
                             LazyVGrid(columns: columns, spacing: 12) {
-                                ForEach(ov.toplists.prefix(6)) { top in
+                                ForEach(ov.toplists.prefix(8)) { top in
                                     NavigationLink(destination: RankSongsView(rankId: top.id, rankName: top.name, source: top.source)) {
                                         toplistCard(top)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    if !ov.songs.isEmpty {
+                        section("新歌速递") {
+                            VStack(spacing: 0) {
+                                ForEach(Array(ov.songs.prefix(8).enumerated()), id: \.element.id) { idx, song in
+                                    SongRow(song: song, showSource: true) { s in
+                                        player.play(song: s, in: Array(ov.songs.prefix(8)), index: idx)
+                                    }
+                                    if idx < min(ov.songs.count, 8) - 1 {
+                                        Divider().padding(.leading, 60)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !ov.mvs.isEmpty {
+                        section("MV 精选") {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(ov.mvs.prefix(12)) { mv in
+                                        NavigationLink(destination: MVPlayerView(mv: mv)) {
+                                            mvCard(mv)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !ov.playlists.isEmpty {
+                        section("精选歌单") {
+                            LazyVGrid(columns: columns, spacing: 16) {
+                                ForEach(ov.playlists.prefix(8)) { playlist in
+                                    NavigationLink(destination: DiscoverPlaylistDetailView(playlist: playlist)) {
+                                        playlistCard(playlist)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -239,6 +259,100 @@ struct DiscoverView: View {
     /// 先过滤掉，避免用户点进去看到空页
     private func playableScenes(_ scenes: [DiscoverScene]) -> [DiscoverScene] {
         scenes.filter { $0.source != "tx" }
+    }
+
+    // 顶部编辑推荐轮播（多平台新碟/焦点）
+    private func bannerCarousel(_ banners: [DiscoverBanner]) -> some View {
+        let items = Array(banners.prefix(10))
+        return TabView(selection: $bannerIndex) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, banner in
+                NavigationLink(destination: BannerTargetView(banner: banner)) {
+                    ZStack(alignment: .bottomLeading) {
+                        DiscoverCover(urlString: banner.imageURL, height: 168)
+                            .frame(maxWidth: .infinity)
+                        LinearGradient(colors: [Color.black.opacity(0.0), Color.black.opacity(0.62)],
+                                       startPoint: .center,
+                                       endPoint: .bottom)
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !banner.tag.isEmpty {
+                                Text(banner.tag)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.white.opacity(0.24))
+                                    .cornerRadius(4)
+                            }
+                            Text(banner.title)
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+                            if !banner.subtitle.isEmpty {
+                                Text(banner.subtitle)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(12)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .cornerRadius(14)
+                    .clipped()
+                }
+                .buttonStyle(.plain)
+                .tag(idx)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .always))
+        .frame(height: 182)
+        .onReceive(bannerTimer) { _ in
+            guard items.count > 1 else { return }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                bannerIndex = (bannerIndex + 1) % items.count
+            }
+        }
+    }
+
+    private func mvCard(_ mv: DiscoverMV) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomTrailing) {
+                DiscoverCover(urlString: mv.imageURL, height: 96)
+                    .frame(width: 168, height: 96)
+                    .cornerRadius(10)
+                    .clipped()
+
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 26))
+                    .foregroundColor(.white.opacity(0.92))
+                    .padding(6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
+                if !mv.durationText.isEmpty {
+                    Text(mv.durationText)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.black.opacity(0.55))
+                        .cornerRadius(3)
+                        .padding(6)
+                }
+            }
+            .frame(width: 168, height: 96)
+
+            Text(mv.name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.primary)
+                .lineLimit(1)
+                .frame(width: 168, alignment: .leading)
+
+            Text(mv.playCountText.isEmpty ? mv.artist : "\(mv.artist) · \(mv.playCountText) 次播放")
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                .frame(width: 168, alignment: .leading)
+        }
     }
 
     private func load() async {
