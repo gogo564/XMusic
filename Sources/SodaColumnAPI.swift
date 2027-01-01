@@ -3,13 +3,12 @@ import Foundation
 // MARK: - 汽水专栏（复用服务端已登录的汽水账号）
 //
 // 接口来自 lxserver v2.2.1：
-//   私人漫游  /api/music/discover/scene?sceneId=__qishui_personal__&preference=familiar|new
 //   我喜欢    /api/music/qishui/liked
 //   最近播放  /api/music/qishui/recent
 //   我的歌单  /api/music/qishui/playlists
 //   歌单详情  /api/music/qishui/playlist/detail
 //
-// 后四个是账号级接口，需带 App 用户 token；服务端未登录汽水时返回 success:false。
+// 都是账号级接口，需带 App 用户 token；服务端未登录汽水时返回 success:false。
 // 换源交给服务端默认策略，App 侧不做 qishui 独占曲的兜底（与网页端一致）。
 
 enum SodaColumnError: LocalizedError {
@@ -58,18 +57,6 @@ private func sodaString(_ value: Any?) -> String {
 }
 
 extension LXAPIClient {
-
-    /// 私人漫游（preference：familiar 熟悉 / new 尝鲜）
-    func getSodaRoam(preference: String, count: Int = 30) async throws -> [LXSong] {
-        let obj = try await sodaGet("/api/music/discover/scene", query: [
-            URLQueryItem(name: "sceneId", value: "__qishui_personal__"),
-            URLQueryItem(name: "preference", value: preference),
-            URLQueryItem(name: "count", value: "\(count)"),
-            URLQueryItem(name: "page", value: "1"),
-        ])
-        let list = obj["list"] as? [[String: Any]] ?? []
-        return list.map(LXSong.init)
-    }
 
     func getSodaLiked(cursor: String = "0", count: Int = 50) async throws -> SodaSongPage {
         try await sodaSongPage("/api/music/qishui/liked", cursor: cursor, count: count)
