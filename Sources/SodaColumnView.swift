@@ -1,10 +1,9 @@
 import SwiftUI
 
-// 汽水专栏：私人漫游 / 我喜欢 / 最近播放 / 我的歌单
+// 汽水专栏：我喜欢 / 最近播放 / 我的歌单
 // 全部复用服务端已登录的汽水账号，App 内不做汽水登录与歌曲导入。
 struct SodaColumnView: View {
     private enum Tab: String, CaseIterable, Identifiable {
-        case roam = "私人漫游"
         case liked = "我喜欢"
         case recent = "最近播放"
         case playlists = "我的歌单"
@@ -12,18 +11,9 @@ struct SodaColumnView: View {
         var id: String { rawValue }
     }
 
-    private enum RoamPreference: String, CaseIterable, Identifiable {
-        case familiar = "熟悉"
-        case new = "尝鲜"
-
-        var id: String { rawValue }
-        var apiValue: String { self == .familiar ? "familiar" : "new" }
-    }
-
     @EnvironmentObject private var player: PlayerManager
 
-    @State private var tab: Tab = .roam
-    @State private var roamPreference: RoamPreference = .familiar
+    @State private var tab: Tab = .liked
 
     @State private var songs: [LXSong] = []
     @State private var playlists: [SodaPlaylistItem] = []
@@ -33,10 +23,6 @@ struct SodaColumnView: View {
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var message: String?
-
-    private var loadKey: String {
-        tab == .roam ? "\(tab.rawValue)#\(roamPreference.rawValue)" : tab.rawValue
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -56,7 +42,7 @@ struct SodaColumnView: View {
                 .disabled(isLoading)
             }
         }
-        .task(id: loadKey) {
+        .task(id: tab) {
             await load()
         }
     }
@@ -118,18 +104,6 @@ struct SodaColumnView: View {
     private var songList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if tab == .roam {
-                    Picker("漫游口味", selection: $roamPreference) {
-                        ForEach(RoamPreference.allCases) { item in
-                            Text(item.rawValue).tag(item)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 4)
-                }
-
                 if !songs.isEmpty {
                     Button {
                         player.play(song: songs[0], in: songs, index: 0)
@@ -253,11 +227,6 @@ struct SodaColumnView: View {
         hasMore = false
         do {
             switch tab {
-            case .roam:
-                let list = try await LXAPIClient.shared.getSodaRoam(preference: roamPreference.apiValue)
-                guard !Task.isCancelled else { isLoading = false; return }
-                songs = list
-                playlists = []
             case .liked:
                 let page = try await LXAPIClient.shared.getSodaLiked()
                 guard !Task.isCancelled else { isLoading = false; return }
