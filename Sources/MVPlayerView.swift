@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import UIKit
 
 /// 全局屏幕方向开关：只有 MV 播放页允许横屏，其余页面锁定竖屏。
 /// AppDelegate 的 application(_:supportedInterfaceOrientationsFor:) 读这个值。
