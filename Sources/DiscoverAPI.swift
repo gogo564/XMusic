@@ -54,7 +54,7 @@ struct DiscoverBanner: Identifiable {
     var targetType: String { raw["targetType"] as? String ?? "" }
     var targetId: String { discoverString(raw["targetId"]) }
 
-    /// song 型 banner 自带完整歌曲对象（旧的 /api/music/discover 不带，只有 stream 接口才有）
+    /// song 型 banner 的落地歌曲（老接口不带 song 对象，此时按歌名搜索兜底）
     var song: LXSong? {
         guard let dict = raw["song"] as? [String: Any] else { return nil }
         return LXSong(dict)
@@ -70,44 +70,12 @@ struct DiscoverBanner: Identifiable {
     }
 }
 
-struct DiscoverMV: Identifiable {
-    let raw: [String: Any]
-
-    init(_ dict: [String: Any]) {
-        raw = dict
-    }
-
-    var id: String { discoverString(raw["id"]) }
-    var name: String { raw["name"] as? String ?? "" }
-    var artist: String { raw["artist"] as? String ?? "" }
-    var imageURL: String {
-        raw["img"] as? String ?? (raw["cover"] as? String ?? "")
-    }
-    var source: String { raw["source"] as? String ?? "wy" }
-    var tag: String { raw["tag"] as? String ?? "" }
-    /// 毫秒
-    var duration: Int { (raw["duration"] as? NSNumber)?.intValue ?? 0 }
-    var playCount: Int { (raw["playCount"] as? NSNumber)?.intValue ?? 0 }
-
-    var durationText: String {
-        guard duration > 0 else { return "" }
-        let total = duration / 1000
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
-
-    var playCountText: String {
-        if playCount >= 10000 { return String(format: "%.1f万", Double(playCount) / 10000) }
-        return "\(playCount)"
-    }
-}
-
 struct DiscoverOverview {
     let songs: [LXSong]
     let playlists: [LXOnlinePlaylist]
     let toplists: [DiscoverToplist]
     let scenes: [DiscoverScene]
     let banners: [DiscoverBanner]
-    let mvs: [DiscoverMV]
 }
 
 // MARK: - QQ 专辑兜底：按专辑标题静默搜索
@@ -128,41 +96,11 @@ private func discoverString(_ value: Any?) -> String {
     return ""
 }
 
-private func discoverArray(_ value: Any?) -> [[String: Any]]? {
-    if let arr = value as? [[String: Any]] { return arr }
-    if let dict = value as? [String: Any],
-       let arr = dict["list"] as? [[String: Any]] { return arr }
-    return nil
-}
-
 // MARK: - 发现页接口
 
 extension LXAPIClient {
 
-    /// 流式发现页接口：返回 NDJSON，逐行 {"key":"banners","data":[...]}。
-    /// refresh = true 即"换一批"（服务端会重新抽一批推荐位）。
-    func getDiscoverStream(sections: [String],
-                          refresh: Bool = false) async throws -> [String: [[String: Any]]] {
-        let cfg = AppConfigStore.shared.config
-        var comps = URLComponents(string: cfg.normalizedBaseURL + "/api/music/discover/stream")!
-        var query: [URLQueryItem] = []
-        if !sections.isEmpty {
-            query.append(URLQueryItem(name: "sections", value: sections.joined(separator: ",")))
-        }
-        if refresh {
-            query.append(URLQueryItem(name: "refresh", value: "1"))
-        }
-        comps.queryItems = query
-        guard let url = comps.url else { throw LXAPIError.invalidURL }
-
-        var request = URLRequest(url: url)
-        request.allHTTPHeaderFields = headers(cfg)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try ensureOK(response)
-        return parseDiscoverNDJSON(data)
-    }
-
-    /// 服务端聚合的发现页数据（老接口，stream 不可用时兜底）
+    /// 服务端聚合的发现页数据：banner、推荐歌单、榜单、场景、新歌
     func getDiscoverOverview() async throws -> DiscoverOverview {
         let cfg = AppConfigStore.shared.config
         guard let url = URL(string: cfg.normalizedBaseURL + "/api/music/discover") else {
@@ -177,53 +115,30 @@ extension LXAPIClient {
             playlists: (obj["playlists"] as? [[String: Any]] ?? []).map(LXOnlinePlaylist.init),
             toplists: (obj["toplists"] as? [[String: Any]] ?? []).map(DiscoverToplist.init),
             scenes: (obj["scenes"] as? [[String: Any]] ?? []).map(DiscoverScene.init),
-            banners: (obj["banners"] as? [[String: Any]] ?? []).map(DiscoverBanner.init),
-            mvs: (obj["mvs"] as? [[String: Any]] ?? []).map(DiscoverMV.init)
+            banners: (obj["banners"] as? [[String: Any]] ?? []).map(DiscoverBanner.init)
         )
     }
 
-    /// 歌曲对应的 MV 列表（mvId 优先，其次 songmid，最后才用歌名模糊匹配）
-    func getMVList(source: String,
-                   songmid: String = "",
-                   name: String = "",
-                   singer: String = "",
-                   mvId: String = "") async throws -> [DiscoverMV] {
-        let cfg = AppConfigStore.shared.config
-        var comps = URLComponents(string: cfg.normalizedBaseURL + "/api/music/mv/list")!
-        var query = [URLQueryItem(name: "source", value: source)]
-        if !mvId.isEmpty { query.append(URLQueryItem(name: "mvId", value: mvId)) }
-        if !songmid.isEmpty { query.append(URLQueryItem(name: "songmid", value: songmid)) }
-        if !name.isEmpty { query.append(URLQueryItem(name: "name", value: name)) }
-        if !singer.isEmpty { query.append(URLQueryItem(name: "singer", value: singer)) }
-        comps.queryItems = query
-        guard let url = comps.url else { throw LXAPIError.invalidURL }
+    /// song 型 banner 没有内嵌歌曲对象时，按歌名 + 歌手搜一次挑最匹配的一首
+    func searchSong(name: String, singer: String, source: String) async throws -> LXSong? {
+        let keyword = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return nil }
+        let candidates = (try? await search(name: keyword, source: source)) ?? []
+        guard !candidates.isEmpty else { return nil }
 
-        var request = URLRequest(url: url)
-        request.allHTTPHeaderFields = headers(cfg)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try ensureOK(response)
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let list = discoverArray(obj["list"] ?? obj) else { return [] }
-        return list.map(DiscoverMV.init)
-    }
-
-    /// MV 播放地址（返回直链 mp4 或 m3u8）
-    func getMVDetail(source: String, mvId: String) async throws -> [String: Any] {
-        let cfg = AppConfigStore.shared.config
-        var comps = URLComponents(string: cfg.normalizedBaseURL + "/api/music/mv/url")!
-        comps.queryItems = [
-            URLQueryItem(name: "source", value: source),
-            URLQueryItem(name: "id", value: mvId),
-        ]
-        guard let url = comps.url else { throw LXAPIError.invalidURL }
-        let (data, _) = try await URLSession.shared.data(from: url)
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw LXAPIError.decoding("MV 信息")
+        var best: LXSong?
+        var bestScore = 0.0
+        for song in candidates.prefix(8) {
+            var score = discoverSimilarity(song.name, keyword)
+            if !singer.isEmpty {
+                score = max(score, score * 0.6 + discoverSimilarity(song.singer, singer) * 0.4)
+            }
+            if score > bestScore {
+                bestScore = score
+                best = song
+            }
         }
-        if let detail = obj["detail"] as? [String: Any] { return detail }
-        // 部分版本直接返回顶层字段
-        if (obj["url"] as? String)?.isEmpty == false { return obj }
-        throw LXAPIError.decoding("MV 地址")
+        return bestScore >= 0.5 ? best : nil
     }
 
     /// 按专辑名静默搜索可播放曲目：qq 专辑详情取不到时用（tx → wy → kw 依次降级）
@@ -259,7 +174,7 @@ extension LXAPIClient {
         return nil
     }
 
-    /// 场景电台（含汽水私人漫游等）歌曲列表
+    /// 场景电台（含汽水场景）歌曲列表
     func getDiscoverScene(sceneId: String, count: Int = 30, page: Int = 1) async throws -> [LXSong] {
         let cfg = AppConfigStore.shared.config
         var comps = URLComponents(string: cfg.normalizedBaseURL + "/api/music/discover/scene")!
@@ -290,22 +205,6 @@ extension LXAPIClient {
               let list = obj["list"] as? [[String: Any]] else { return [] }
         return list.map(LXSong.init)
     }
-}
-
-// MARK: - NDJSON 解析
-
-private func parseDiscoverNDJSON(_ data: Data) -> [String: [[String: Any]]] {
-    guard let text = String(data: data, encoding: .utf8) else { return [:] }
-    var result: [String: [[String: Any]]] = [:]
-    for line in text.split(separator: "\n") {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let lineData = trimmed.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
-              let key = obj["key"] as? String else { continue }
-        result[key] = discoverArray(obj["data"]) ?? []
-    }
-    return result
 }
 
 // MARK: - 字符串相似度（专辑名 / 歌手名匹配）
