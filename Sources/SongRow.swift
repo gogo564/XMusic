@@ -17,7 +17,6 @@ struct SongRow: View {
     @State private var showPlaylistPicker = false
     @State private var showQualityPicker = false
     @State private var showCollectAlert = false
-    @State private var showMVList = false
     @State private var collectMessage = ""
 
     var body: some View {
@@ -123,10 +122,6 @@ struct SongRow: View {
             QualityPickerView(song: song)
                 .environmentObject(player)
         }
-        .sheet(isPresented: $showMVList) {
-            MVListSheet(song: song)
-                .environmentObject(player)
-        }
         .alert(collectMessage, isPresented: $showCollectAlert) {
             Button("好的", role: .cancel) {}
         }
@@ -200,23 +195,6 @@ struct SongRow: View {
             .frame(width: 30, height: 30)
         } else {
             HStack(spacing: 14) {
-                if hasMV {
-                    // 右侧 MV 徽标：点击弹该歌的 MV 版本列表
-                    Button {
-                        showMVList = true
-                    } label: {
-                        Text("MV")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.accentColor)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .overlay(
-                                Capsule().stroke(Color.accentColor.opacity(0.6), lineWidth: 0.8)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                }
                 if showHeart {
                     heartButton
                 }
@@ -298,21 +276,6 @@ struct SongRow: View {
 
     private var isDownloaded: Bool {
         downloader.isDownloaded(song)
-    }
-
-    /// 服务端在歌曲对象里带 hasMv / mvId（各平台字段不完全一致，逐个兜底）
-    private var hasMV: Bool {
-        if let flag = song["hasMv"] as? Bool, flag { return true }
-        if let num = song["hasMv"] as? NSNumber, num.boolValue { return true }
-        return !mvIdValue.isEmpty
-    }
-
-    private var mvIdValue: String {
-        for key in ["mvId", "mvID", "mvid"] {
-            if let v = song[key] as? String, !v.isEmpty, v != "0" { return v }
-            if let v = song[key] as? NSNumber, v.intValue != 0 { return v.stringValue }
-        }
-        return ""
     }
 }
 
