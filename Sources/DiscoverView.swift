@@ -1,5 +1,4 @@
 import SwiftUI
-import SafariServices
 
 // 服务端「发现」聚合页：banner 轮播 / 汽水专栏 / 推荐歌单 / 新歌速递 / 场景电台 / 榜单速览 / MV 精选
 struct DiscoverView: View {
@@ -457,11 +456,13 @@ struct DiscoverView: View {
     // MARK: - banner 点击
 
     private var pushLink: some View {
-        NavigationLink(isActive: $pushActive,
-                       destination: BannerTargetView(banner: pushBanner ?? DiscoverBanner([:]),
+        // iOS 15 只有「值 + isActive」这一版 NavigationLink，closure 版要到 iOS 16
+        NavigationLink(destination: BannerTargetView(banner: pushBanner ?? DiscoverBanner([:]),
                                                      prefilledSongs: pushSongs,
                                                      note: pushNote),
-                       label: { EmptyView() })
+                       isActive: $pushActive) {
+            EmptyView()
+        }
     }
 
     @ViewBuilder
@@ -867,17 +868,4 @@ struct DiscoverCover: View {
             image = await LXImageLoader.shared.load(urlString, maxPixel: Int(height * 3))
         }
     }
-}
-
-// banner 的 url 类型：App 内直接打开网页，不跳出到 Safari
-struct SafariView: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        let config = SFSafariViewController.Configuration()
-        config.entersReaderIfAvailable = false
-        return SFSafariViewController(url: url, configuration: config)
-    }
-
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
