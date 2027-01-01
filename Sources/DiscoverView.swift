@@ -1,15 +1,39 @@
 import SwiftUI
+import SafariServices
 
-// 服务端「发现」聚合页：推荐歌单 / 新歌速递 / 场景电台 / 榜单速览
+// 服务端「发现」聚合页：banner 轮播 / 汽水专栏 / 推荐歌单 / 新歌速递 / 场景电台 / 榜单速览 / MV 精选
 struct DiscoverView: View {
     @EnvironmentObject private var player: PlayerManager
 
-    @State private var overview: DiscoverOverview?
+    @State private var songs: [LXSong] = []
+    @State private var playlists: [LXOnlinePlaylist] = []
+    @State private var toplists: [DiscoverToplist] = []
+    @State private var scenes: [DiscoverScene] = []
+    @State private var banners: [DiscoverBanner] = []
+    @State private var mvs: [DiscoverMV] = []
+
+    @State private var hasLoaded = false
     @State private var isLoading = true
     @State private var errorMessage: String?
+
     @State private var bannerIndex = 0
+    @State private var bannerPausedUntil = Date.distantPast
+    @State private var isRefreshingBanners = false
+
+    @State private var playlistOffset = 0
+
+    @State private var safariURL: URL?
+
+    @State private var toast: DiscoverToast?
+    @State private var isMatchingAlbum = false
+
+    @State private var pushActive = false
+    @State private var pushBanner: DiscoverBanner?
+    @State private var pushSongs: [LXSong] = []
+    @State private var pushNote: String?
 
     private let bannerTimer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
+    private let playlistPageSize = 8
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -18,10 +42,10 @@ struct DiscoverView: View {
 
     var body: some View {
         ScrollView {
-            if overview == nil && isLoading {
+            if isLoading && !hasLoaded {
                 HStack { Spacer(); ProgressView(); Spacer() }
                     .padding(.top, 80)
-            } else if let message = errorMessage, overview == nil {
+            } else if let message = errorMessage, !hasLoaded {
                 VStack(spacing: 12) {
                     Text(message)
                         .font(.system(size: 13))
@@ -35,17 +59,17 @@ struct DiscoverView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 80)
                 .padding(.horizontal, 32)
-            } else if let ov = overview {
+            } else {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     sodaEntry
-                    if !ov.banners.isEmpty {
-                        bannerCarousel(ov.banners)
+                    if !banners.isEmpty {
+                        bannerCarousel(banners)
                     }
-                    if !playableScenes(ov.scenes).isEmpty {
+                    if !playableScenes(scenes).isEmpty {
                         section("场景电台") {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
-                                    ForEach(playableScenes(ov.scenes).prefix(16)) { scene in
+                                    ForEach(playableScenes(scenes).prefix(16)) { scene in
                                         NavigationLink(destination: DiscoverSceneView(scene: scene)) {
                                             VStack(alignment: .leading, spacing: 6) {
                                                 // 汽水场景封面是「透明底白色线稿」，白卡片上会看不见，
@@ -79,10 +103,10 @@ struct DiscoverView: View {
                             }
                         }
                     }
-                    if !ov.toplists.isEmpty {
+                    if !toplists.isEmpty {
                         section("排行榜") {
                             LazyVGrid(columns: columns, spacing: 12) {
-                                ForEach(ov.toplists.prefix(8)) { top in
+                                ForEach(toplists.prefix(8)) { top in
                                     NavigationLink(destination: RankSongsView(rankId: top.id, rankName: top.name, source: top.source)) {
                                         toplistCard(top)
                                     }
@@ -91,25 +115,25 @@ struct DiscoverView: View {
                             }
                         }
                     }
-                    if !ov.songs.isEmpty {
+                    if !songs.isEmpty {
                         section("新歌速递") {
                             VStack(spacing: 0) {
-                                ForEach(Array(ov.songs.prefix(8).enumerated()), id: \.element.id) { idx, song in
+                                ForEach(Array(songs.prefix(8).enumerated()), id: \.element.id) { idx, song in
                                     SongRow(song: song, showSource: true) { s in
-                                        player.play(song: s, in: Array(ov.songs.prefix(8)), index: idx)
+                                        player.play(song: s, in: Array(songs.prefix(8)), index: idx)
                                     }
-                                    if idx < min(ov.songs.count, 8) - 1 {
+                                    if idx < min(songs.count, 8) - 1 {
                                         Divider().padding(.leading, 60)
                                     }
                                 }
                             }
                         }
                     }
-                    if !ov.mvs.isEmpty {
+                    if !mvs.isEmpty {
                         section("MV 精选") {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
-                                    ForEach(ov.mvs.prefix(12)) { mv in
+                                    ForEach(mvs.prefix(12)) { mv in
                                         NavigationLink(destination: MVPlayerView(mv: mv)) {
                                             mvCard(mv)
                                         }
@@ -119,10 +143,11 @@ struct DiscoverView: View {
                             }
                         }
                     }
-                    if !ov.playlists.isEmpty {
-                        section("精选歌单") {
+                    if !playlists.isEmpty {
+                        section("精选歌单",
+                                action: playlists.count > playlistPageSize ? rotatePlaylists : nil) {
                             LazyVGrid(columns: columns, spacing: 16) {
-                                ForEach(ov.playlists.prefix(8)) { playlist in
+                                ForEach(visiblePlaylists) { playlist in
                                     NavigationLink(destination: DiscoverPlaylistDetailView(playlist: playlist)) {
                                         playlistCard(playlist)
                                     }
@@ -139,26 +164,52 @@ struct DiscoverView: View {
         .safeAreaInset(edge: .bottom) {
             Color.clear.frame(height: 120).allowsHitTesting(false)
         }
+        .background(pushLink)
+        .overlay(alignment: .top) { topOverlay }
+        .sheet(isPresented: Binding(get: { safariURL != nil },
+                                    set: { if !$0 { safariURL = nil } })) {
+            if let url = safariURL {
+                SafariView(url: url)
+                    .ignoresSafeArea()
+            }
+        }
         .navigationTitle("发现")
         .refreshable {
             await load()
         }
         .onAppear {
-            if overview == nil {
+            if !hasLoaded {
                 Task { await load() }
             }
         }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String,
+                                        action: (() -> Void)? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 17, weight: .bold))
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 17, weight: .bold))
+                Spacer(minLength: 0)
+                if let action {
+                    Button(action: action) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("换一批")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             content()
         }
     }
 
-    // 汽水专栏入口：私人漫游 / 我喜欢 / 最近播放 / 我的歌单
+    // 汽水专栏入口：我喜欢 / 最近播放 / 我的歌单
     private var sodaEntry: some View {
         NavigationLink(destination: SodaColumnView()) {
             HStack(spacing: 12) {
@@ -175,7 +226,7 @@ struct DiscoverView: View {
                     Text("汽水专栏")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white)
-                    Text("私人漫游 · 我喜欢 · 最近播放 · 我的歌单")
+                    Text("我喜欢 · 最近播放 · 我的歌单")
                         .font(.system(size: 11))
                         .foregroundColor(.white.opacity(0.85))
                         .lineLimit(1)
@@ -199,6 +250,19 @@ struct DiscoverView: View {
             .cornerRadius(14)
         }
         .buttonStyle(.plain)
+    }
+
+    // 精选歌单本地翻页：服务端固定下发 36 条，换一批就是往后滚动一屏，滚到底再回到开头
+    private var visiblePlaylists: [LXOnlinePlaylist] {
+        guard playlists.count > playlistPageSize else { return playlists }
+        let count = playlists.count
+        let start = ((playlistOffset % count) + count) % count
+        let rotated = Array(playlists[start...]) + Array(playlists[..<start])
+        return Array(rotated.prefix(playlistPageSize))
+    }
+
+    private func rotatePlaylists() {
+        playlistOffset = (playlistOffset + playlistPageSize) % max(playlists.count, 1)
     }
 
     private func playlistCard(_ playlist: LXOnlinePlaylist) -> some View {
@@ -264,54 +328,89 @@ struct DiscoverView: View {
     // 顶部编辑推荐轮播（多平台新碟/焦点）
     private func bannerCarousel(_ banners: [DiscoverBanner]) -> some View {
         let items = Array(banners.prefix(10))
-        return TabView(selection: $bannerIndex) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { idx, banner in
-                NavigationLink(destination: BannerTargetView(banner: banner)) {
-                    ZStack(alignment: .bottomLeading) {
-                        DiscoverCover(urlString: banner.imageURL, height: 168)
-                            .frame(maxWidth: .infinity)
-                        LinearGradient(colors: [Color.black.opacity(0.0), Color.black.opacity(0.62)],
-                                       startPoint: .center,
-                                       endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 4) {
-                            if !banner.tag.isEmpty {
-                                Text(banner.tag)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.white.opacity(0.24))
-                                    .cornerRadius(4)
-                            }
-                            Text(banner.title)
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(.white)
-                                .lineLimit(2)
-                            if !banner.subtitle.isEmpty {
-                                Text(banner.subtitle)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.white.opacity(0.85))
-                                    .lineLimit(1)
-                            }
-                        }
-                        .padding(12)
+        return ZStack(alignment: .topTrailing) {
+            TabView(selection: $bannerIndex) {
+                ForEach(Array(items.enumerated()), id: \.offset) { idx, banner in
+                    Button {
+                        handleBannerTap(banner)
+                    } label: {
+                        bannerCard(banner)
                     }
-                    .frame(maxWidth: .infinity)
-                    .cornerRadius(14)
-                    .clipped()
+                    .buttonStyle(.plain)
+                    .tag(idx)
                 }
-                .buttonStyle(.plain)
-                .tag(idx)
             }
-        }
-        .tabViewStyle(.page(indexDisplayMode: .always))
-        .frame(height: 182)
-        .onReceive(bannerTimer) { _ in
-            guard items.count > 1 else { return }
-            withAnimation(.easeInOut(duration: 0.35)) {
-                bannerIndex = (bannerIndex + 1) % items.count
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .frame(height: 182)
+            .onReceive(bannerTimer) { _ in
+                guard items.count > 1, Date() >= bannerPausedUntil else { return }
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    bannerIndex = (bannerIndex + 1) % items.count
+                }
             }
+
+            Button {
+                Task { await refreshBanners() }
+            } label: {
+                HStack(spacing: 4) {
+                    if isRefreshingBanners {
+                        ProgressView()
+                            .scaleEffect(0.6)
+                            .frame(width: 12, height: 12)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    Text("换一批")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.38))
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isRefreshingBanners)
+            .padding(.top, 8)
+            .padding(.trailing, 10)
         }
+    }
+
+    private func bannerCard(_ banner: DiscoverBanner) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            DiscoverCover(urlString: banner.imageURL, height: 168)
+                .frame(maxWidth: .infinity)
+            LinearGradient(colors: [Color.black.opacity(0.0), Color.black.opacity(0.62)],
+                           startPoint: .center,
+                           endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 4) {
+                if !banner.tag.isEmpty {
+                    Text(banner.tag)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.24))
+                        .cornerRadius(4)
+                }
+                Text(banner.title)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if !banner.subtitle.isEmpty {
+                    Text(banner.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
+                }
+            }
+            .padding(12)
+        }
+        .frame(maxWidth: .infinity)
+        .cornerRadius(14)
+        .clipped()
     }
 
     private func mvCard(_ mv: DiscoverMV) -> some View {
@@ -355,18 +454,217 @@ struct DiscoverView: View {
         }
     }
 
+    // MARK: - banner 点击
+
+    private var pushLink: some View {
+        NavigationLink(isActive: $pushActive,
+                       destination: BannerTargetView(banner: pushBanner ?? DiscoverBanner([:]),
+                                                     prefilledSongs: pushSongs,
+                                                     note: pushNote),
+                       label: { EmptyView() })
+    }
+
+    @ViewBuilder
+    private var topOverlay: some View {
+        VStack(spacing: 8) {
+            if isMatchingAlbum {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .scaleEffect(0.7)
+                        .frame(width: 14, height: 14)
+                    Text("正在匹配专辑曲目…")
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(.systemBackground))
+                .clipShape(Capsule())
+                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+            }
+            if let toast {
+                Button {
+                    openToast(toast)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(toast.message)
+                            .font(.system(size: 12))
+                            .foregroundColor(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        if toast.match != nil {
+                            Text("查看匹配结果")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(.systemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.top, 6)
+        .animation(.easeInOut(duration: 0.2), value: toast?.id)
+    }
+
+    private func handleBannerTap(_ banner: DiscoverBanner) {
+        switch banner.targetType {
+        case "song":
+            if let song = banner.song {
+                player.play(song: song)
+            } else {
+                showToast("该推荐位缺少歌曲信息，暂无法播放", match: nil, banner: banner)
+            }
+        case "url":
+            guard let url = URL(string: banner.linkURL) else {
+                showToast("该推荐位链接无效", match: nil, banner: banner)
+                return
+            }
+            safariURL = url
+        case "album":
+            if banner.source == "tx" {
+                // QQ 专辑详情在服务端必然失败，改为按专辑名静默搜索后直接播放
+                Task { await openQQAlbum(banner) }
+            } else {
+                pushBannerTarget(banner)
+            }
+        default:
+            pushBannerTarget(banner)
+        }
+    }
+
+    private func pushBannerTarget(_ banner: DiscoverBanner) {
+        pushBanner = banner
+        pushSongs = []
+        pushNote = nil
+        pushActive = true
+    }
+
+    private func openQQAlbum(_ banner: DiscoverBanner) async {
+        guard !isMatchingAlbum else { return }
+        isMatchingAlbum = true
+        let match = try? await LXAPIClient.shared.searchAlbumSongsByTitle(banner.title, artist: banner.subtitle)
+        isMatchingAlbum = false
+        guard let match, let first = match.songs.first else {
+            showToast("QQ 专辑曲目不可获取，也没能匹配到同名单曲", match: nil, banner: banner)
+            return
+        }
+        if match.score >= 0.55 {
+            player.play(song: first, in: match.songs, index: 0)
+            showToast("QQ 专辑曲目不可获取，已匹配播放：\(first.name) - \(first.singer)",
+                      match: match,
+                      banner: banner)
+        } else {
+            showToast("QQ 专辑曲目不可获取，以下为按专辑名匹配的结果", match: match, banner: banner)
+        }
+    }
+
+    private func openToast(_ item: DiscoverToast) {
+        guard let match = item.match else {
+            toast = nil
+            return
+        }
+        push(match: match, banner: item.banner)
+        toast = nil
+    }
+
+    private func push(match: AlbumMatch, banner: DiscoverBanner?) {
+        var dict: [String: Any] = [
+            "id": "match-\(UUID().uuidString)",
+            "title": match.albumName,
+            "source": match.source,
+            "tag": "匹配播放",
+            "img": banner?.imageURL ?? (match.songs.first?.imageURL ?? ""),
+        ]
+        dict["subtitle"] = match.artist
+        pushBanner = DiscoverBanner(dict)
+        pushSongs = match.songs
+        pushNote = "QQ 专辑曲目不可获取，以下是按专辑名匹配到的曲目"
+        pushActive = true
+    }
+
+    private func showToast(_ message: String, match: AlbumMatch?, banner: DiscoverBanner?) {
+        let item = DiscoverToast(message: message, match: match, banner: banner)
+        toast = item
+        Task {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if toast?.id == item.id {
+                toast = nil
+            }
+        }
+    }
+
+    // MARK: - 数据
+
     private func load() async {
-        if overview == nil { isLoading = true }
+        if !hasLoaded { isLoading = true }
         errorMessage = nil
         do {
-            overview = try await LXAPIClient.shared.getDiscoverOverview()
+            let data = try await LXAPIClient.shared.getDiscoverStream(
+                sections: ["banners", "playlists", "mvs", "toplists", "songs", "scenes"]
+            )
+            applyStream(data)
+            // 老服务端没有 stream 接口时会整段返回空，退化到聚合接口
+            if banners.isEmpty && playlists.isEmpty && toplists.isEmpty && songs.isEmpty && mvs.isEmpty {
+                let ov = try await LXAPIClient.shared.getDiscoverOverview()
+                banners = ov.banners
+                playlists = ov.playlists
+                toplists = ov.toplists
+                scenes = ov.scenes
+                songs = ov.songs
+                mvs = ov.mvs
+            }
+            hasLoaded = true
         } catch {
-            if overview == nil {
+            if !hasLoaded {
                 errorMessage = "发现页加载失败：\(error.localizedDescription)"
             }
         }
         isLoading = false
     }
+
+    private func applyStream(_ data: [String: [[String: Any]]]) {
+        if let arr = data["banners"] {
+            banners = arr.map(DiscoverBanner.init)
+            // 数据变少时 selection 越界会让 TabView 停在空白页
+            if bannerIndex >= max(min(banners.count, 10), 1) { bannerIndex = 0 }
+        }
+        if let arr = data["playlists"] { playlists = arr.map(LXOnlinePlaylist.init) }
+        if let arr = data["toplists"] { toplists = arr.map(DiscoverToplist.init) }
+        if let arr = data["scenes"] { scenes = arr.map(DiscoverScene.init) }
+        if let arr = data["songs"] { songs = arr.map(LXSong.init) }
+        if let arr = data["mvs"] { mvs = arr.map(DiscoverMV.init) }
+    }
+
+    private func refreshBanners() async {
+        guard !isRefreshingBanners else { return }
+        isRefreshingBanners = true
+        defer { isRefreshingBanners = false }
+        do {
+            let data = try await LXAPIClient.shared.getDiscoverStream(sections: ["banners"], refresh: true)
+            guard let arr = data["banners"], !arr.isEmpty else {
+                showToast("没有拿到新的推荐位，请稍后再试", match: nil, banner: nil)
+                return
+            }
+            banners = arr.map(DiscoverBanner.init)
+            bannerIndex = 0
+            // 换一批后先暂停自动翻页 8 秒，避免刚换就被翻走
+            bannerPausedUntil = Date().addingTimeInterval(8)
+        } catch {
+            showToast("换一批失败：\(error.localizedDescription)", match: nil, banner: nil)
+        }
+    }
+}
+
+private struct DiscoverToast: Identifiable {
+    let id = UUID()
+    let message: String
+    let match: AlbumMatch?
+    let banner: DiscoverBanner?
 }
 
 // 发现页推荐歌单详情
@@ -569,4 +867,17 @@ struct DiscoverCover: View {
             image = await LXImageLoader.shared.load(urlString, maxPixel: Int(height * 3))
         }
     }
+}
+
+// banner 的 url 类型：App 内直接打开网页，不跳出到 Safari
+struct SafariView: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let config = SFSafariViewController.Configuration()
+        config.entersReaderIfAvailable = false
+        return SFSafariViewController(url: url, configuration: config)
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
