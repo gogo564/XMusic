@@ -26,4 +26,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             NSLog("AppDelegate AVAudioSession configure error: \(error)")
         }
     }
+
+    // 只有 MV 播放页允许横屏(MVOrientationLock 由 MVPlayerView 开关),其余页面锁定竖屏。
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        MVOrientationLock.allowLandscape ? .allButUpsideDown : .portrait
+    }
 }
